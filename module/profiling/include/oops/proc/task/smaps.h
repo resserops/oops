@@ -24,7 +24,8 @@ using FieldMask = EnumBitset<Field>;
 using oops::operator|;
 
 struct VmaExt {
-    Vma vma;
+    vma::Info vma;
+
     // 核心内存统计
     KiBs size{};
     KiBs kernel_page_size{};

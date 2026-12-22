@@ -22,7 +22,7 @@ using FieldMask = EnumBitset<Field>;
 using oops::operator|; // 支持Field和FieldMask或运算ADL
 
 struct Info {
-    Vma vma;
+    vma::Info vma;
     // 核心内存
     KiBs rss{};
     KiBs pss{};

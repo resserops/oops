@@ -8,10 +8,12 @@
 namespace oops {
 namespace proc {
 namespace task {
-struct Vma {
+namespace vma {
+struct Info {
     std::size_t Size() const { return static_cast<std::size_t>(address.end - address.start); }
     std::uint32_t MajorDev() const;
     std::uint32_t MinorDev() const;
+    explicit operator bool() const noexcept { return parsed; }
 
     struct Address {
         std::uintptr_t start{};
@@ -29,15 +31,13 @@ struct Vma {
     dev_t dev{};
     ino_t inode{};
     std::string pathname{};
+
+    bool parsed{false};
 };
 
-struct ScanVmaResult {
-    explicit operator bool() const noexcept { return !failed; }
-    Vma vma;
-    bool failed{};
-};
-ScanVmaResult ScanVma(std::istream &is);
-void FormatVma(std::ostream &os, const Vma &vma);
+[[nodiscard]] Info Get(std::istream &is);
+std::ostream &operator<<(std::ostream &os, const Info &info);
+} // namespace vma
 } // namespace task
 } // namespace proc
 } // namespace oops

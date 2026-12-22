@@ -107,9 +107,8 @@ Info Get(std::istream &is, const FieldMask &field_mask) {
     while (is.peek() != EOF) {
         VmaExt vma_ext;
         if (field_mask.Test(Field::VMA)) {
-            auto res{ScanVma(is)};
-            if (res) {
-                vma_ext.vma = std::move(res.vma);
+            if (auto res{vma::Get(is)}) {
+                vma_ext.vma = std::move(res);
                 vma_ext.parsed.Set(Field::VMA);
             }
         } else {
@@ -136,7 +135,7 @@ Info Get(pid_t pid, pid_t tid, const FieldMask &field_mask) {
 std::ostream &operator<<(std::ostream &os, const Info &info) {
     for (const auto &vma_ext : info.vma_table) {
         if (vma_ext.parsed.Test(Field::VMA)) {
-            FormatVma(os, vma_ext.vma);
+            os << vma_ext.vma;
         }
         kvio.Format(os, vma_ext, vma_ext.parsed);
     }
