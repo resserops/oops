@@ -50,9 +50,8 @@ Info Get(std::istream &is) { return Get(is, ~FieldMask{}); }
 Info Get(std::istream &is, const FieldMask &field_mask) {
     Info info;
     if (field_mask.Test(Field::VMA)) {
-        auto res{ScanVma(is)};
-        if (res) {
-            info.vma = std::move(res.vma);
+        if (auto res{vma::Get(is)}) {
+            info.vma = std::move(res);
             info.parsed.Set(Field::VMA);
         }
     } else {
@@ -77,7 +76,7 @@ Info Get(pid_t pid, pid_t tid, const FieldMask &field_mask) {
 
 std::ostream &operator<<(std::ostream &os, const Info &info) {
     if (info.parsed.Test(Field::VMA)) {
-        FormatVma(os, info.vma);
+        os << info.vma;
     }
     kvio.Format(os, info, info.parsed);
     return os;

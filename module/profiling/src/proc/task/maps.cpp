@@ -18,8 +18,8 @@ Info Get() {
 
 Info Get(std::istream &is) {
     Info info;
-    while (auto res{ScanVma(is)}) {
-        info.vma_table.push_back(std::move(res.vma));
+    while (auto res{vma::Get(is)}) {
+        info.vma_table.push_back(std::move(res));
     }
     return info;
 }
@@ -36,7 +36,7 @@ Info Get(pid_t pid, pid_t tid) {
 
 std::ostream &operator<<(std::ostream &os, const Info &info) {
     for (const auto &vma : info.vma_table) {
-        FormatVma(os, vma);
+        os << vma;
     }
     return os;
 }

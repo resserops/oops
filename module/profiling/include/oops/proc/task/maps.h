@@ -11,7 +11,7 @@ namespace proc {
 namespace task {
 namespace maps {
 struct Info {
-    std::vector<Vma> vma_table;
+    std::vector<vma::Info> vma_table;
 };
 
 [[nodiscard]] Info Get();
