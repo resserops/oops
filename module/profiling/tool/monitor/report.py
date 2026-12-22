@@ -211,6 +211,45 @@ def merge_series(values, rate, kind):
     return merged
 
 
+def sweep_area_ratio(values):
+    """把内存时间序列折叠为"面积占比"曲线。
+
+    设横线高度 x 从顶部（峰值）向下扫描，计算横线以上被扫过的面积占比：
+        Y(x) = ∫max(v(t) - x, 0) dt / ∫v(t) dt
+    横轴取扫描深度 top - x，从左到右对应扫描从顶到底，Y 从 0 升到 1。
+    返回 (xs, ys)，其中 xs = top - x 升序（0 → 峰值），ys 为对应的面积占比（0 → 1）；
+    总面积为 0 时返回 ([], [])。
+    """
+    ordered = sorted(values, reverse=True)
+    total = sum(ordered)
+    if len(ordered) == 0 or total <= 0:
+        return [], []
+
+    xs = []
+    ys = []
+    prefix = 0.0  # 严格高于当前 x 的采样点之和
+    for i, x in enumerate(ordered):
+        # 位于 x 之上的点贡献 (v - x)，累计即被扫过的面积
+        xs.append(x)
+        ys.append((prefix - i * x) / total)
+        prefix += x
+    # 补底面 x=0：此时全部面积均被扫过，占比为 1
+    if xs[-1] > 0:
+        xs.append(0.0)
+        ys.append(prefix / total)
+    # 相同 x 去重（保留最后一个，值相同所以等价），避免竖直段重叠
+    dedup_x, dedup_y = [xs[0]], [ys[0]]
+    for x, y in zip(xs[1:], ys[1:]):
+        if x == dedup_x[-1]:
+            dedup_y[-1] = y
+        else:
+            dedup_x.append(x)
+            dedup_y.append(y)
+    # dedup_x 从峰值降到 0：换算为扫描深度 top - x（0 → 峰值），y 相应为 0 → 1
+    top = dedup_x[0]
+    return [top - x for x in dedup_x], [min(1.0, y) for y in dedup_y]
+
+
 def make_figure(num_axes):
     import matplotlib.pyplot as plt
 
@@ -295,6 +334,61 @@ def plot_group(raw_data_table, total_start_time, show, title, file_name, metric_
     finish_figure(fig, axes, title, file_name, show)
 
 
+def plot_accum(raw_data_table, show, title, file_name, metric_entry, unit, remote_perf=None):
+    """绘制内存堆积比例图：每个输入文件一个子图，x 为扫描深度 top - x，y 为线以上面积占比。
+
+    传入 remote_perf 时追加右轴，展示折算后的期望性能。
+    本地访问延迟为 1，远端访问延迟为 1 / remote_perf，因此：
+        性能(x) = 1 / (1 - Y(x) + Y(x) / remote_perf)
+    即按本地与远端访问的耗时加权，而不是直接对性能做线性加权。
+    """
+    entries = []
+    for r_entry in raw_data_table:
+        values = r_entry.metric_data.get(metric_entry)
+        if not values:
+            continue
+        xs, ys = sweep_area_ratio(values)
+        if xs:
+            entries.append((r_entry, xs, ys))
+    if not entries:
+        return
+
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(len(entries), 1, figsize=(16, max(min(9, 3 * len(entries)), len(entries))))
+    if len(entries) == 1:
+        axes = [axes]
+
+    for i, (r_entry, xs, ys) in enumerate(entries):
+        ax = axes[i]
+        ax.plot(xs, ys, label=metric_entry.name, linewidth=1.5)
+        ax.set_xlabel(f"Remote Memory ({unit})")
+        ax.set_ylabel("Area Above Cut / Total Area")
+        ax.set_title(f"#{i}  Pid: {r_entry.pid} File: {r_entry.raw_file_name}")
+        ax.set_ylim(-0.05, 1.05)
+        ax.grid(True, linestyle="--", alpha=0.5)
+        handles = [*ax.get_legend_handles_labels()[0]]
+        labels = [*ax.get_legend_handles_labels()[1]]
+        if remote_perf is not None:
+            # 远端性能为 remote_perf x，即访问延迟为 1 / remote_perf x
+            # 按访问耗时加权后取倒数，得到整体相对性能；全部下放时性能为 remote_perf
+            perf = [1 / (1 - y + y / remote_perf) for y in ys]
+            ax_r = ax.twinx()
+            ax_r.set_ylim(-0.05, 1.05)
+            ax_r.set_ylabel(f"Performance (remote={remote_perf:g}x)")
+            line, = ax_r.plot(xs, perf, label=f"Perf @ remote={remote_perf:g}x", linewidth=1.5, color="tab:orange")
+            handles.append(line)
+            labels.append(line.get_label())
+        ax.legend(handles, labels, loc="upper right")
+
+    fig.suptitle(title, fontsize=16, fontweight="bold")
+    fig.tight_layout()
+    fig.savefig(file_name, dpi=100, bbox_inches="tight")
+    if show:
+        plt.show()
+    plt.close("all")
+
+
 def parse_args():
     parser = argparse.ArgumentParser(prog="report", description="process and visualize monitor output files")
     parser.add_argument("input", nargs="+", help="monitor output file sequence")
@@ -310,6 +404,14 @@ def parse_args():
         help="subset range for the plot timeline specified as 'start:end', where boundaries must be real or empty",
     )
     parser.add_argument("--show", action="store_true", help="display the generated plot in a GUI window")
+    parser.add_argument(
+        "--remote-perf",
+        type=float,
+        default=None,
+        metavar="FACTOR",
+        help="relative performance of offloaded memory (e.g. 0.7 for 0.7x); "
+        "adds a performance axis to memory_accum.png",
+    )
     args = parser.parse_args()
 
     # --resolution
@@ -352,6 +454,11 @@ def parse_args():
             sys.exit(1)
     args.range_start = range_start
     args.range_end = range_end
+
+    # --remote-perf
+    if args.remote_perf is not None and args.remote_perf <= 0:
+        print(f"error: remote-perf '{args.remote_perf}' must be > 0", file=sys.stderr)
+        sys.exit(1)
 
     return args
 
@@ -432,6 +539,15 @@ def main():
         "memory.png",
         (RSS, HWM, SWAP),
         unit="G",
+    )
+    plot_accum(
+        raw_data_table,
+        args.show,
+        "Memory Sweep Area Ratio",
+        "memory_accum.png",
+        RSS,
+        unit="G",
+        remote_perf=args.remote_perf,
     )
 
 
